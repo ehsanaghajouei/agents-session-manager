@@ -207,6 +207,50 @@ func TestScanServiceActivity(t *testing.T) {
 	}
 }
 
+type waitingServiceFixture struct {
+	serviceFixture
+	waiting map[string]bool
+	err     error
+	calls   []string
+}
+
+func (p *waitingServiceFixture) WaitingForInput(_ context.Context, _ host.Executor, id string) (bool, error) {
+	p.calls = append(p.calls, id)
+	return p.waiting[id], p.err
+}
+
+func TestScanServicePendingInput(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		waiting  bool
+		err      error
+		want     State
+		warnings int
+	}{
+		{name: "pending", waiting: true, want: StateIdle},
+		{name: "no pending forms", want: StateBusy},
+		{name: "forms unavailable", err: errors.New("unavailable"), want: StateBusy, warnings: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ex := &fakeExec{sessions: "oc-ses_managed\n"}
+			p := &waitingServiceFixture{
+				serviceFixture: serviceFixture{
+					sessions: []provider.Session{{ID: "ses_managed"}, {ID: "ses_external"}, {ID: "ses_saved"}},
+					active:   map[string]bool{"ses_managed": true, "ses_external": true},
+				},
+				waiting: map[string]bool{"ses_managed": tt.waiting},
+				err:     tt.err,
+			}
+			snap, err := ScanService(t.Context(), ex, p, tmux.New(ex, ""), "oc-")
+			if err != nil || len(snap.Items) != 3 || snap.Items[0].State != tt.want ||
+				snap.Items[1].State != StateExternal || snap.Items[2].State != StateSaved ||
+				len(snap.Warnings) != tt.warnings || !slices.Equal(p.calls, []string{"ses_managed"}) {
+				t.Fatalf("ScanService = %+v, %v; calls %v", snap, err, p.calls)
+			}
+		})
+	}
+}
+
 func TestScanServiceUnavailableStatus(t *testing.T) {
 	for _, source := range []string{"activity", "tmux"} {
 		t.Run(source, func(t *testing.T) {

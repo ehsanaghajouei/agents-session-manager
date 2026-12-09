@@ -24,3 +24,33 @@ func TestActive(t *testing.T) {
 		})
 	}
 }
+
+func TestWaitingForInput(t *testing.T) {
+	for _, tt := range []struct {
+		name, response string
+		waiting, fail  bool
+	}{
+		{"pending", `{"data":[{"sessionID":"ses_test","id":"form_1"}]}`, true, false},
+		{"answered or cancelled", `{"data":[]}`, false, false},
+		{"missing data", `{}`, false, true},
+		{"null data", `{"data":null}`, false, true},
+		{"wrong session", `{"data":[{"sessionID":"ses_other"}]}`, false, true},
+		{"invalid response", `not json`, false, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ex, check := fixtureExecutor(t, tt.response)
+			got, err := NewClient("").WaitingForInput(t.Context(), ex, "ses_test")
+			check("/api/session/ses_test/form")
+			if got != tt.waiting || (err != nil) != tt.fail {
+				t.Fatalf("WaitingForInput = %v, %v; want %v, error %v", got, err, tt.waiting, tt.fail)
+			}
+		})
+	}
+}
+
+func TestWaitingForInputRejectsInvalidSession(t *testing.T) {
+	_, err := NewClient("").WaitingForInput(t.Context(), executor{}, "../bad")
+	if err == nil {
+		t.Fatal("expected invalid session error")
+	}
+}

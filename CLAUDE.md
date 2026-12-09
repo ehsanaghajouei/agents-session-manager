@@ -56,6 +56,7 @@ Adding another agent means a new package under `internal/provider/` that impleme
 
 ## Session deletion
 
+- OpenCode activity remains authoritative for resume safety. For display only, a managed active session with a pending OpenCode input form is idle; if form lookup fails, keep it busy and report a warning.
 - `Space` marks or unmarks the highlighted session by ID in either provider. Marks survive filtering and clear on a provider switch or after a confirmed bulk delete finishes, including partial failures.
 - With marks set, `D` takes its targets from the current filtered list, not the full session inventory. If no marks are visible, report that nothing was deleted; never fall back to deleting the highlighted session. Without marks, use the existing single-session confirmation.
 - Confirm the exact set of targets once. OpenCode deletes through its V2 session API and can cascade a parent deletion to children, even if filtered out; the bulk dialog does not add a cascade warning. Claude Code removes only the three session-owned paths listed below, after rechecking activity and tmux for each target. Continue past failures, refresh the list, and report the outcome. Test with temporary files and fakes, never against real sessions.

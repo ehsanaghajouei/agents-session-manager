@@ -17,6 +17,11 @@ type ServiceProvider interface {
 	Active(context.Context, host.Executor) (map[string]bool, error)
 }
 
+// ServiceInputWaiter supplies display-only information about pending input.
+type ServiceInputWaiter interface {
+	WaitingForInput(context.Context, host.Executor, string) (bool, error)
+}
+
 // ServiceResumer opens an existing session through a client of the agent service.
 type ServiceResumer interface {
 	Active(context.Context, host.Executor) (map[string]bool, error)
@@ -126,6 +131,17 @@ func ScanService(ctx context.Context, ex host.Executor, p ServiceProvider, tm *t
 			it.State = StateUnknown
 		case active[s.ID] && hasTmux:
 			it.State = StateBusy
+			if waiter, ok := p.(ServiceInputWaiter); ok {
+				waiting, err := waiter.WaitingForInput(ctx, ex, s.ID)
+				if err != nil {
+					if ctx.Err() != nil {
+						return Snapshot{}, ctx.Err()
+					}
+					snap.Warnings = append(snap.Warnings, fmt.Sprintf("pending input for %s: %v", s.ID, err))
+				} else if waiting {
+					it.State = StateIdle
+				}
+			}
 		case active[s.ID]:
 			it.State = StateExternal
 		case hasTmux:

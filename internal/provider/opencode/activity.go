@@ -30,3 +30,29 @@ func (c *Client) Active(ctx context.Context, ex host.Executor) (map[string]bool,
 	}
 	return active, nil
 }
+
+// WaitingForInput reports whether the session has a pending form. This is
+// presentation information only; Active remains authoritative for safety.
+func (c *Client) WaitingForInput(ctx context.Context, ex host.Executor, id string) (bool, error) {
+	if !validSessionID(id) {
+		return false, errors.New("invalid OpenCode session ID")
+	}
+	path := "/api/session/" + id + "/form"
+	var response struct {
+		Data *[]struct {
+			SessionID string `json:"sessionID"`
+		} `json:"data"`
+	}
+	if err := c.get(ctx, ex, path, &response); err != nil {
+		return false, err
+	}
+	if response.Data == nil {
+		return false, errors.New("opencode API " + path + ": missing form data")
+	}
+	for _, form := range *response.Data {
+		if form.SessionID != id {
+			return false, errors.New("opencode API " + path + ": invalid form session ID")
+		}
+	}
+	return len(*response.Data) > 0, nil
+}
