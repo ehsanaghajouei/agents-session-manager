@@ -91,7 +91,9 @@ asm -version         # print the version
 
 On start, sessions are grouped by last activity and sorted by activity, and the preview shows the live tmux pane. Press `?` in the app for all keys, the status legend and the filter syntax.
 
-Press `v` to switch between Claude Code (the initial view) and OpenCode. Switching to OpenCode may start its local shared service. In the OpenCode view you can browse, filter, sort, pin, rename, hide, and copy session IDs. The preview pane loads recent messages for the selected session. Pins, names, and hidden sessions are stored separately for each provider.
+Press `v` to switch between Claude Code (the initial view) and OpenCode. ASM may start OpenCode's local shared service at startup to watch for events. In the OpenCode view you can browse, filter, sort, pin, rename, hide, and copy session IDs. The preview pane loads recent messages for the selected session. Pins, names, and hidden sessions are stored separately for each provider.
+
+OpenCode session-list changes trigger a refresh through its event stream. ASM also polls at the configured refresh interval, including when the stream is unavailable. An automatically generated title appears only after OpenCode generates it.
 
 Press `enter` to resume an OpenCode session in tmux or reattach to its existing `oc-<session-id>` session. Before opening a new pane for an existing session, `asm` checks the shared service and refuses to launch if the session is active or its activity cannot be verified. Press `n` to create an OpenCode session in the chosen directory and open it in tmux. If tmux fails after creation, the session stays saved and can be resumed with `enter`. Kill, live tmux preview, and backup actions are not yet available for OpenCode.
 

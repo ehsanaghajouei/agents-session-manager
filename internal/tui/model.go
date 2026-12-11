@@ -46,6 +46,8 @@ type Options struct {
 	DeleteOpenCode func(context.Context, string) error
 	// Changes signals that Claude's files changed. Nil disables watching.
 	Changes <-chan struct{}
+	// OpenCodeChanges signals session-list changes from the OpenCode service.
+	OpenCodeChanges <-chan struct{}
 	// AfterScan runs in the scan goroutine, e.g. to persist the cache.
 	AfterScan func() error
 	// Warnings are shown once, when the corresponding view first opens.
@@ -72,14 +74,16 @@ type dialog struct {
 }
 
 type Model struct {
-	mgr       *manager.Manager
-	cfg       config.Config
-	changes   <-chan struct{}
-	afterScan func() error
-	keys      keyMap
-	help      help.Model
-	md        *mdRenderer
-	now       func() time.Time
+	mgr                   *manager.Manager
+	cfg                   config.Config
+	changes               <-chan struct{}
+	openCodeChanges       <-chan struct{}
+	openCodeChangePending bool
+	afterScan             func() error
+	keys                  keyMap
+	help                  help.Model
+	md                    *mdRenderer
+	now                   func() time.Time
 
 	openCodeScan      func(context.Context) (manager.Snapshot, error)
 	openCodeLoad      func(context.Context, provider.Session, int) (provider.Transcript, error)
@@ -145,33 +149,34 @@ func New(o Options) *Model {
 	fi.Prompt = " / "
 	fi.Placeholder = "words, status:busy, project:name, since:7d"
 	m := &Model{
-		mgr:            o.Manager,
-		openCodeScan:   o.ScanOpenCode,
-		openCodeLoad:   o.LoadOpenCode,
-		openCodeResume: o.ResumeOpenCode,
-		openCodeNew:    o.NewOpenCode,
-		openCodeDelete: o.DeleteOpenCode,
-		claudeDelete:   o.DeleteClaude,
-		deleteMarks:    make(map[string]bool),
-		cfg:            o.Config,
-		changes:        o.Changes,
-		afterScan:      o.AfterScan,
-		startup:        [numProviderViews][]string{claudeView: o.Warnings, openCodeView: o.OpenCodeWarnings},
-		preferences:    [numProviderViews]Preferences{claudeView: o.ClaudePreferences, openCodeView: o.OpenCodePreferences},
-		keys:           defaultKeys(),
-		help:           help.New(),
-		md:             newMDRenderer(),
-		now:            time.Now,
-		dark:           true,
-		sortBy:         sortActivity,
-		groupBy:        groupLast,
-		filterIn:       fi,
-		previewOn:      true,
-		live:           true,
-		tmuxPrefix:     "C-b",
-		vp:             viewport.New(),
-		transcripts:    map[transcriptKey]string{},
-		captured:       map[string]string{},
+		mgr:             o.Manager,
+		openCodeScan:    o.ScanOpenCode,
+		openCodeLoad:    o.LoadOpenCode,
+		openCodeResume:  o.ResumeOpenCode,
+		openCodeNew:     o.NewOpenCode,
+		openCodeDelete:  o.DeleteOpenCode,
+		claudeDelete:    o.DeleteClaude,
+		deleteMarks:     make(map[string]bool),
+		cfg:             o.Config,
+		changes:         o.Changes,
+		openCodeChanges: o.OpenCodeChanges,
+		afterScan:       o.AfterScan,
+		startup:         [numProviderViews][]string{claudeView: o.Warnings, openCodeView: o.OpenCodeWarnings},
+		preferences:     [numProviderViews]Preferences{claudeView: o.ClaudePreferences, openCodeView: o.OpenCodePreferences},
+		keys:            defaultKeys(),
+		help:            help.New(),
+		md:              newMDRenderer(),
+		now:             time.Now,
+		dark:            true,
+		sortBy:          sortActivity,
+		groupBy:         groupLast,
+		filterIn:        fi,
+		previewOn:       true,
+		live:            true,
+		tmuxPrefix:      "C-b",
+		vp:              viewport.New(),
+		transcripts:     map[transcriptKey]string{},
+		captured:        map[string]string{},
 	}
 	m.applyTheme(true)
 	return m
@@ -195,10 +200,12 @@ type (
 		err      error
 		saveErr  error
 	}
-	tickMsg       struct{}
-	changesMsg    struct{}
-	previewDueMsg struct{ seq int }
-	transcriptMsg struct {
+	tickMsg               struct{}
+	changesMsg            struct{}
+	openCodeChangesMsg    struct{ closed bool }
+	openCodeChangesDueMsg struct{}
+	previewDueMsg         struct{ seq int }
+	transcriptMsg         struct {
 		seq     int
 		key     transcriptKey
 		content string
@@ -256,6 +263,9 @@ func (m *Model) Init() tea.Cmd {
 	if m.changes != nil {
 		cmds = append(cmds, waitChanges(m.changes))
 	}
+	if m.openCodeChanges != nil {
+		cmds = append(cmds, waitOpenCodeChanges(m.openCodeChanges))
+	}
 	return tea.Batch(cmds...)
 }
 
@@ -289,6 +299,25 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Batch(wait, m.scan())
 		}
 		return m, wait
+
+	case openCodeChangesMsg:
+		if msg.closed {
+			m.openCodeChanges = nil
+			return m, nil
+		}
+		wait := waitOpenCodeChanges(m.openCodeChanges)
+		if m.provider != openCodeView || m.openCodeChangePending {
+			return m, wait
+		}
+		m.openCodeChangePending = true
+		return m, tea.Batch(wait, tea.Tick(250*time.Millisecond, func(time.Time) tea.Msg { return openCodeChangesDueMsg{} }))
+
+	case openCodeChangesDueMsg:
+		m.openCodeChangePending = false
+		if m.provider == openCodeView {
+			return m, m.scan()
+		}
+		return m, nil
 
 	case previewDueMsg:
 		if msg.seq != m.previewSeq {
@@ -476,6 +505,13 @@ func waitChanges(ch <-chan struct{}) tea.Cmd {
 			return nil
 		}
 		return changesMsg{}
+	}
+}
+
+func waitOpenCodeChanges(ch <-chan struct{}) tea.Cmd {
+	return func() tea.Msg {
+		_, ok := <-ch
+		return openCodeChangesMsg{closed: !ok}
 	}
 }
 

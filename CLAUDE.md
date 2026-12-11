@@ -56,6 +56,7 @@ Adding another agent means a new package under `internal/provider/` that impleme
 
 ## Session deletion
 
+- OpenCode session-list changes trigger coalesced rescans from the V2 event stream; periodic polling remains the fallback. Ignore message and tool payloads, and reconnect if the stream closes.
 - OpenCode activity remains authoritative for resume safety. For display only, a managed active session with a pending OpenCode input form is idle; if form lookup fails, keep it busy and report a warning.
 - `Space` marks or unmarks the highlighted session by ID in either provider. Marks survive filtering and clear on a provider switch or after a confirmed bulk delete finishes, including partial failures.
 - With marks set, `D` takes its targets from the current filtered list, not the full session inventory. If no marks are visible, report that nothing was deleted; never fall back to deleting the highlighted session. Without marks, use the existing single-session confirmation.

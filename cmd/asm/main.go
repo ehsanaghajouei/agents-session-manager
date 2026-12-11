@@ -61,6 +61,9 @@ func run() error {
 	prov := claude.New(cfg.ClaudeDir, cfg.ClaudePath, cfg.ClaudeArgs, cache)
 	mgr := manager.New(ex, prov, tm, cfg.TmuxPrefix)
 	openCode := opencode.NewClient("")
+	eventCtx, cancelEvents := context.WithCancel(context.Background())
+	defer cancelEvents()
+	openCodeChanges := openCode.WatchEvents(eventCtx, ex)
 
 	var warnings []string
 	if fi, err := os.Stat(cfg.ClaudeDir); err != nil || !fi.IsDir() {
@@ -110,6 +113,7 @@ func run() error {
 		},
 		Config:              cfg,
 		Changes:             changes,
+		OpenCodeChanges:     openCodeChanges,
 		AfterScan:           cache.Save,
 		Warnings:            warnings,
 		OpenCodeWarnings:    openCodeWarnings,

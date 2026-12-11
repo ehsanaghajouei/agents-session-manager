@@ -94,6 +94,54 @@ func titles(m *Model) []string {
 	return out
 }
 
+func TestOpenCodeEventRefreshAndProviderSwitch(t *testing.T) {
+	m := newTestModel(t, 120, 30)
+	m.openCodeChanges = make(chan struct{})
+	m.openCodeScan = func(context.Context) (manager.Snapshot, error) {
+		return manager.Snapshot{Items: []manager.Item{{Session: provider.Session{ID: "ses_a", Title: "Updated"}}}}, nil
+	}
+	m.Update(openCodeChangesMsg{})
+	if m.openCodeChangePending {
+		t.Fatal("OpenCode event affected Claude view")
+	}
+	m.provider = openCodeView
+	m.Update(openCodeChangesMsg{})
+	if !m.openCodeChangePending {
+		t.Fatal("event did not schedule a refresh")
+	}
+	m.Update(openCodeChangesMsg{})
+	_, scan := m.Update(openCodeChangesDueMsg{})
+	if scan == nil {
+		t.Fatal("event did not initiate a scan")
+	}
+	m.Update(scan())
+	if len(m.items) != 1 || m.items[0].Session.Title != "Updated" {
+		t.Fatal("updated title was not displayed")
+	}
+	m.Update(openCodeChangesMsg{})
+	m.provider = claudeView
+	_, cmd := m.Update(openCodeChangesDueMsg{})
+	if cmd != nil {
+		t.Fatal("stale OpenCode event refreshed Claude")
+	}
+}
+
+func TestOpenCodeEventDuringScanQueuesRescan(t *testing.T) {
+	m := newTestModel(t, 120, 30)
+	m.provider = openCodeView
+	m.openCodeScan = func(context.Context) (manager.Snapshot, error) { return manager.Snapshot{}, nil }
+	first := m.scan()
+	m.Update(openCodeChangesDueMsg{})
+	if !m.rescan {
+		t.Fatal("event during scan did not queue a rescan")
+	}
+	_, next := m.Update(first())
+	if next == nil || m.scanCancel[openCodeView] == nil {
+		t.Fatal("queued rescan did not start")
+	}
+	m.scanCancel[openCodeView]()
+}
+
 func TestViewFitsTerminal(t *testing.T) {
 	for _, size := range [][2]int{{160, 40}, {120, 30}, {99, 24}, {60, 12}} {
 		m := newTestModel(t, size[0], size[1])
